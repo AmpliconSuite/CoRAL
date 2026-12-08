@@ -145,6 +145,8 @@ def locate_hsrs(
         # CN-seg file so HSR integration sites on otherwise-normal chromosomes
         # are retained even when the CN input is sparse (e.g. a .bed of calls).
         cas = [ca for ca in cas if is_canonical_chr(ca.ref_interval.chr)]
+        # Compare alignments in read order because SA tags can arrive out of order.
+        cas.sort(key=lambda ca: ca.query_bounds.start)
         ref_intvs = [ca.ref_interval for ca in cas]
         for interval in ecdna_intervals:
             i = interval_overlap_l(interval, ref_intvs)
