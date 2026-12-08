@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import pathlib
 import sys
-from typing import Any
 
 import matplotlib as mpl
 import pysam
@@ -16,7 +15,7 @@ from coral.breakpoint.breakpoint_utilities import (
     interval_overlap_l,
 )
 from coral.core_types import is_canonical_chr
-from coral.datatypes import BPAlignments, Interval
+from coral.datatypes import BPAlignments, Breakpoint, Interval
 from coral.global_state import STATE_PROVIDER
 
 mpl.use("Agg")
@@ -145,6 +144,8 @@ def locate_hsrs(
         # CN-seg file so HSR integration sites on otherwise-normal chromosomes
         # are retained even when the CN input is sparse (e.g. a .bed of calls).
         cas = [ca for ca in cas if is_canonical_chr(ca.ref_interval.chr)]
+        # Compare alignments in read order - sorting according to start pos 
+        cas.sort(key=lambda ca: ca.query_bounds.start)
         ref_intvs = [ca.ref_interval for ca in cas]
         for interval in ecdna_intervals:
             i = interval_overlap_l(interval, ref_intvs)
@@ -210,7 +211,7 @@ def locate_hsrs(
     bp_clusters = cluster_bp_list(
         bp_list, float(normal_cov) * 0.5, bp_match_cutoff_clustering
     )
-    bp_refined: list[Any] = []
+    bp_refined: list[tuple[Breakpoint, set[str]]] = []
     bp_stats = []
     for c in bp_clusters:
         if len(c) >= float(normal_cov) * 0.5:
@@ -219,8 +220,8 @@ def locate_hsrs(
                 bp, bpr, bp_stats_, bp_cluster_r = bpc2bp(
                     bp_cluster_r, bp_match_cutoff
                 )
-                # print (bp[:6])
-                if len(set(bpr)) >= float(normal_cov) * 0.5:
+                supporting_reads = {alignment.name for alignment in bpr}
+                if len(supporting_reads) >= float(normal_cov) * 0.5:
                     bpi_ = -1
                     for bpi in range(len(bp_refined)):
                         bp_, reads_ = bp_refined[bpi]
@@ -232,11 +233,11 @@ def locate_hsrs(
                             and abs(bp.pos1 - bp_.pos1) <= bp_match_cutoff
                             and abs(bp.pos2 - bp_.pos2) < bp_match_cutoff
                         ):
-                            bp_refined[bpi][1] |= set(bpr)
+                            reads_.update(supporting_reads)
                             bpi_ = bpi
                             break
                     if bpi_ < 0:
-                        bp_refined.append([bp, set(bpr)])
+                        bp_refined.append((bp, supporting_reads))
                         bp_stats.append(bp_stats_)
     print(
         f"Found {len(bp_refined)} breakpoints connecting ecDNA and chromosomes."
