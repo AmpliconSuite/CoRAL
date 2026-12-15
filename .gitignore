@@ -12,6 +12,7 @@ configs/
 *.png
 .DS_Store
 .mplconfig/
+codex_outputs/
 *.ipynb
 *.code-workspace
 notebooks/
