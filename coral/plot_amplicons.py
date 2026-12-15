@@ -320,11 +320,8 @@ def get_cycle_x_padding(
 def get_cycle_gene_track_ratio(
     resolved_height: float,
     gene_lane_count: int,
-    align_to_combined: bool,
 ) -> float:
-    """Size the standalone gene band from the occupied annotation lanes."""
-    if align_to_combined:
-        return GENE_TRACK_HEIGHT_RATIO
+    """Size the gene band from the occupied annotation lanes."""
     desired_gene_height_inches = min(
         CYCLE_GENE_TRACK_MAX_HEIGHT_INCHES,
         CYCLE_GENE_TRACK_BASE_HEIGHT_INCHES
@@ -344,11 +341,8 @@ def get_cycle_gene_track_ratio(
 def get_cycle_figure_margins(
     resolved_height: float,
     hide_genes: bool,
-    align_to_combined: bool,
 ) -> tuple[float, float]:
     """Use physical margin caps so tall cycle plots do not gain whitespace."""
-    if align_to_combined:
-        return (0.12 if hide_genes else 0.30), 0.88
     default_bottom = 0.12 if hide_genes else 0.34
     max_bottom_inches = 0.6 if hide_genes else 2.0
     bottom = min(default_bottom, max_bottom_inches / resolved_height)
@@ -731,7 +725,12 @@ def combine_graph_and_cycle_plots(
                     zorder=5,
                 )
             )
-        guide_bottom = 0.88 * cycle_fraction
+        # Continue the guides down to the top of the cycles axes.
+        _, cycle_axis_top = get_cycle_figure_margins(
+            cycle_height / dpi,
+            hide_genes,
+        )
+        guide_bottom = cycle_axis_top * cycle_fraction
         guide_top = cycle_fraction
         guide_groups = (
             (
@@ -2283,7 +2282,6 @@ class GraphViz:
             gene_track_ratio = get_cycle_gene_track_ratio(
                 resolved_height,
                 gene_lane_count,
-                align_to_combined,
             )
             gs = gridspec.GridSpec(
                 2,
@@ -3061,7 +3059,6 @@ class GraphViz:
         bottom_margin, top_margin = get_cycle_figure_margins(
             resolved_height,
             hide_genes,
-            align_to_combined,
         )
         fig.subplots_adjust(
             left=COMBINED_AXIS_LEFT,

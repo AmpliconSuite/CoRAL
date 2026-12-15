@@ -124,11 +124,10 @@ def test_cycle_layout_keeps_closing_edges_and_tall_figures_compact() -> None:
     assert plot_amplicons.CYCLE_GENE_TRACK_MAX_HEIGHT_INCHES == 3.0
     assert plot_amplicons.CYCLE_GENE_TRACK_MAX_FIGURE_FRACTION == 0.45
 
-    sparse_ratio = plot_amplicons.get_cycle_gene_track_ratio(24.0, 1, False)
+    sparse_ratio = plot_amplicons.get_cycle_gene_track_ratio(24.0, 1)
     crowded_ratio = plot_amplicons.get_cycle_gene_track_ratio(
         24.0,
         5,
-        False,
     )
     sparse_height = 24.0 * sparse_ratio / (
         plot_amplicons.PLOT_DATA_HEIGHT_RATIO + sparse_ratio
@@ -140,7 +139,7 @@ def test_cycle_layout_keeps_closing_edges_and_tall_figures_compact() -> None:
     assert math.isclose(crowded_height, 2.8)
     assert sparse_ratio < crowded_ratio
 
-    gene_ratio = plot_amplicons.get_cycle_gene_track_ratio(53.0, 6, False)
+    gene_ratio = plot_amplicons.get_cycle_gene_track_ratio(53.0, 6)
     gene_height = 53.0 * gene_ratio / (
         plot_amplicons.PLOT_DATA_HEIGHT_RATIO + gene_ratio
     )
@@ -148,7 +147,6 @@ def test_cycle_layout_keeps_closing_edges_and_tall_figures_compact() -> None:
 
     bottom, top = plot_amplicons.get_cycle_figure_margins(
         53.0,
-        False,
         False,
     )
     assert math.isclose(bottom * 53.0, 2.0)
@@ -605,6 +603,56 @@ def test_combined_cycle_axis_keeps_all_graph_intervals() -> None:
         graph_viz.graph_amplified_intervals
     )
     assert graph_viz.num_amplified_intervals == 2
+
+
+def test_combined_tall_cycle_figure_does_not_gain_whitespace(
+    monkeypatch: object,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Margins of the cycles panel stay physical with --combined."""
+    margins = {}
+    save_plot_figure = plot_amplicons.save_plot_figure
+
+    def record_layout(fig: object, output_fn: str, dpi: int) -> None:
+        height = fig.get_figheight()
+        params = fig.subplotpars
+        margins[output_fn.rsplit("_", 1)[1]] = (
+            params.bottom * height,
+            (1.0 - params.top) * height,
+        )
+        save_plot_figure(fig, output_fn, dpi)
+
+    monkeypatch.setattr(plot_amplicons, "save_plot_figure", record_layout)
+    with (
+        pathlib.Path("tests/data/amplicon1_graph.txt").open() as graph_file,
+        pathlib.Path("tests/data/amplicon1_cycles.txt").open() as cycle_file,
+    ):
+        plot_amplicons.plot_amplicon(
+            plot_amplicons.core_types.ReferenceGenome.hg38,
+            None,
+            graph_file,
+            cycle_file,
+            str(tmp_path / "tall"),
+            num_cycles=None,
+            max_coverage=float("inf"),
+            min_mapq=0.0,
+            gene_subset_list=[],
+            gene_fontsize=12.0,
+            region=None,
+            should_plot_graph=True,
+            should_plot_cycles=True,
+            should_hide_genes=False,
+            should_restrict_to_bushman_genes=False,
+            should_plot_only_cyclic_walks=False,
+            plot_width=4.0,
+            aspect_ratio=10.0,
+            combine_graph_cycles=True,
+            dpi=20,
+        )
+
+    bottom_inches, top_inches = margins["cycles"]
+    assert math.isclose(bottom_inches, 2.0)
+    assert math.isclose(top_inches, 0.75)
 
 
 def test_dense_text_layout_expansion_is_bounded() -> None:
