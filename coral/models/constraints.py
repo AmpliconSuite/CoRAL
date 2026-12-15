@@ -335,7 +335,7 @@ def get_addtl_subpath_edge_constraints(
             constraints.append(sum(model.r[pi, i] for i in range(k)) >= 1.0)
         return constraints
     assert (
-        p_path_constraints
+        p_path_constraints is not None
     ), "Need to pass p_path_constraints when generating post-processing model"
     sum_R = 0.0
     for pi in range(len(pc_list)):

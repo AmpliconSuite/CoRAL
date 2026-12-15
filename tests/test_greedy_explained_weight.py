@@ -21,7 +21,7 @@ import pytest
 from coral import cycle_decomposition, datatypes, global_state
 from coral.breakpoint.breakpoint_graph import BreakpointGraph
 from coral.breakpoint.parse_graph import parse_breakpoint_graph
-from coral.models import cycle_utils
+from coral.models import constraints, cycle_utils
 
 TEST_GRAPH = pathlib.Path(__file__).parent / "data" / "amplicon1_graph.txt"
 
@@ -39,8 +39,10 @@ def ample_time() -> Iterator[None]:
     provider.time_limit_s, provider.start_time = saved
 
 
-def _load_test_graph() -> BreakpointGraph:
-    with TEST_GRAPH.open() as graph_file:
+def _load_test_graph(
+    graph_path: pathlib.Path = TEST_GRAPH,
+) -> BreakpointGraph:
+    with graph_path.open() as graph_file:
         bp_graph = parse_breakpoint_graph(graph_file)
     bp_graph.amplicon_idx = 0
     bp_graph.infer_amplicon_intervals(0)
@@ -175,4 +177,46 @@ def test_postprocess_keeps_greedy_walks(
     ), "postprocessing dropped every greedy walk"
     assert post.total_weights_included >= 0.9999 * min(
         greedy.total_weights_included, 0.9 * total
+    )
+
+
+@requires_scip
+def test_postprocess_with_path_constraints(
+    ample_time: None, tmp_path: pathlib.Path
+) -> None:
+    """Postprocessing used to raise AssertionError on any graph that has path
+    constraints, because the required fraction was computed but not passed."""
+    header = "PathConstraint: Path, Support\n"
+    graph_text = TEST_GRAPH.read_text()
+    assert header in graph_text
+    graph_path = tmp_path / "with_pc_amplicon1_graph.txt"
+    graph_path.write_text(
+        graph_text.replace(
+            header, f"{header}path_constraint\te1+:1,c1-:1,e2+:1\t5\n"
+        )
+    )
+    bp_graph = _load_test_graph(graph_path)
+    assert len(bp_graph.longest_path_constraints) == 1
+    total = _total_weights(bp_graph)
+    post = cycle_decomposition.greedy_solve(
+        bp_graph=bp_graph,
+        total_weights=total,
+        node_order=_node_order(bp_graph),
+        cycle_id=0,
+        solver_options=_solver_options(tmp_path),
+        should_postprocess=True,
+    )
+
+    assert post.num_cycles + post.num_paths >= 1
+    assert post.total_weights_included >= 0.89 * total
+    assert post.satisfied_pc_set == {0}
+
+
+def test_postprocess_allows_zero_path_constraint_floor() -> None:
+    """Greedy may satisfy no path constraints, which makes the floor 0."""
+    model = pyo.ConcreteModel()
+    model.r = pyo.Var([0], [0], domain=pyo.Binary)
+    model.R = pyo.Var([0], domain=pyo.Binary)
+    assert constraints.get_addtl_subpath_edge_constraints(
+        model, 1, [object()], is_post=True, p_path_constraints=0.0
     )

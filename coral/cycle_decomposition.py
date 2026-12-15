@@ -229,6 +229,7 @@ def minimize_cycles_post(
         is_post=True,
         resolution=resolution,
         p_total_weight=p_total_weight,
+        p_path_constraints=p_path_constraints,
         init_sol=init_sol,
     )
 
