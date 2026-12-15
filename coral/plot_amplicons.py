@@ -2136,12 +2136,14 @@ class GraphViz:
                 lw=5,
                 zorder=6,
             )
+        # Drawn on the same axes as the CN segments, so in coverage units, since
+        # everything on the CN axis is behind the coverage bars and segments.
         for bp, bp_x1, bp_x2, ort, raw_arc_height in discordant_edge_arc_specs:
-            ax2.add_patch(
+            ax.add_patch(
                 Arc(
-                    ((bp_x1 + bp_x2) * 0.5, arc_base_y),
+                    ((bp_x1 + bp_x2) * 0.5, arc_base_y * coverage_per_cn),
                     abs(bp_x2 - bp_x1),
-                    2 * raw_arc_height,
+                    2 * raw_arc_height * coverage_per_cn,
                     theta1=0,
                     theta2=180,
                     color=DISCORDANT_EDGE_COLORS[ort],
@@ -2150,7 +2152,7 @@ class GraphViz:
                         max_bp_read_count,
                     ),
                     alpha=0.8,
-                    zorder=2,
+                    zorder=7,
                 )
             )
 

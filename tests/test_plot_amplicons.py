@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from matplotlib import pyplot as plt
+from matplotlib.patches import Arc
 from typer.testing import CliRunner
 
 from coral import core_types, plot_amplicons
@@ -641,6 +642,55 @@ def test_crowded_genes_are_sampled_reproducibly_to_fit() -> None:
     assert sampled.keys() == assign([isolated, *crowded[::-1]], 5).keys()
     assert len(assign([*crowded, isolated], None)) == 21
     assert len(assign(crowded[:5], 5)) == 5
+
+
+def test_sv_arcs_are_drawn_in_front_of_cn_segments(
+    monkeypatch: object, tmp_path: pathlib.Path
+) -> None:
+    figures = []
+    monkeypatch.setattr(
+        plot_amplicons,
+        "save_plot_figure",
+        lambda fig, *_args: figures.append(fig),
+    )
+    monkeypatch.setattr(
+        plot_amplicons, "combine_graph_and_cycle_plots", lambda *_a, **_k: None
+    )
+    for extra in (
+        [],
+        ["--cycles", "tests/data/amplicon1_cycles.txt", "--combined"],
+    ):
+        figures.clear()
+        result = CliRunner().invoke(
+            coral_app,
+            [
+                "plot",
+                "--ref",
+                "hg38",
+                "--graph",
+                "tests/data/amplicon1_graph.txt",
+                "--output-prefix",
+                str(tmp_path / "sample"),
+                *extra,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        axes = figures[0].axes
+        arcs = [
+            (ax.get_zorder(), patch.get_zorder())
+            for ax in axes
+            for patch in ax.patches
+            if isinstance(patch, Arc)
+        ]
+        coverage_ax = next(
+            ax for ax in axes if ax.get_ylabel() == "Coverage"
+        )
+        segments = [
+            (coverage_ax.get_zorder(), collection.get_zorder())
+            for collection in coverage_ax.collections
+        ]
+        assert arcs and segments
+        assert min(arcs) > max(segments)
 
 
 def test_user_gene_subsets_are_never_sampled(
