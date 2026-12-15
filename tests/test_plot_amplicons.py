@@ -9,6 +9,7 @@ from matplotlib import pyplot as plt
 from typer.testing import CliRunner
 
 from coral import core_types, plot_amplicons
+from coral.cli import coral_app
 
 
 def test_parse_gene_subset_file_accepts_text_and_csv(
@@ -616,6 +617,57 @@ def _graph_layout(
         hide_genes=hide_genes,
         can_grow=can_grow,
     )
+
+
+def test_crowded_genes_are_sampled_reproducibly_to_fit() -> None:
+    crowded = [(i, f"GENE{i}", 50.0, 50.1) for i in range(20)]
+    isolated = (99, "ALONE", 5.0, 5.1)
+
+    def assign(
+        spans: list[tuple[int, str, float, float]], max_lanes: int | None
+    ) -> dict[int, float]:
+        return plot_amplicons.assign_gene_label_lanes(
+            spans,
+            gene_font_size=12.0,
+            plot_width=12.0,
+            displayed_axis_span=100.0,
+            max_lanes=max_lanes,
+        )
+
+    sampled = assign([*crowded, isolated], 5)
+    assert len(set(sampled.values())) == 5
+    assert len(sampled) == 6
+    assert 99 in sampled, "genes with room for their label are never dropped"
+    assert sampled.keys() == assign([isolated, *crowded[::-1]], 5).keys()
+    assert len(assign([*crowded, isolated], None)) == 21
+    assert len(assign(crowded[:5], 5)) == 5
+
+
+def test_user_gene_subsets_are_never_sampled(
+    monkeypatch: object, tmp_path: pathlib.Path
+) -> None:
+    sampling = []
+
+    def record(self: plot_amplicons.GraphViz, *_a: object, **_k: object) -> None:
+        sampling.append(self.sample_crowded_genes)
+
+    monkeypatch.setattr(plot_amplicons.GraphViz, "plot_graph", record)
+    for extra in ([], ["--gene-subset-list", "MYC"], ["--bushman-genes"]):
+        result = CliRunner().invoke(
+            coral_app,
+            [
+                "plot",
+                "--ref",
+                "hg38",
+                "--graph",
+                "tests/data/amplicon1_graph.txt",
+                "--output-prefix",
+                str(tmp_path / "subset"),
+                *extra,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+    assert sampling == [True, False, False]
 
 
 def test_graph_gene_track_grows_with_lanes_not_the_coverage_panel() -> None:

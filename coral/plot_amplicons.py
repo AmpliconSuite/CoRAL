@@ -7,6 +7,7 @@ import io
 import logging
 import math
 import os
+import random
 import pathlib
 import re
 import sys
@@ -119,6 +120,10 @@ GRAPH_MAIN_AXIS_BOTTOM_WITH_GENES = 0.30 + (0.88 - 0.30) * (
 )
 GRAPH_MAIN_AXIS_BOTTOM_WITHOUT_GENES = 0.12
 GRAPH_BASELINE_LABEL_MASK_HEIGHT = 0.05
+# Beyond this many rows of labels, genes are randomly sampled (see
+# `sample_genes_to_fit`) unless the user chose which genes to show.
+MAX_GENE_LANES = 5
+GENE_SAMPLING_SEED = 0
 MIN_GENE_LANE_POSITION = 0.15
 MAX_GENE_LANE_POSITION = 0.78
 GRAPH_GENE_LANE_PITCH_INCHES = 0.24  # at DEFAULT_GENE_FONT_SIZE
@@ -891,16 +896,14 @@ def get_gene_label_padding(
     return total_genomic_length * min(max(0.02, label_width_fraction), 0.12)
 
 
-def assign_gene_label_lanes(
+def get_padded_gene_spans(
     gene_spans: list[tuple[int, str, float, float]],
     gene_font_size: float,
     plot_width: float,
     displayed_axis_span: float,
     axis_width_fraction: float = 0.75,
-) -> dict[int, float]:
-    """Assign collision-free gene lanes using rendered italic-text widths."""
-    if not gene_spans:
-        return {}
+) -> list[tuple[float, float, int]]:
+    """Widen gene spans to cover their rendered italic labels."""
     usable_axis_width_points = max(
         plot_width * 72.0 * axis_width_fraction,
         1.0,
@@ -932,10 +935,82 @@ def assign_gene_label_lanes(
                 gene_id,
             )
         )
+    return padded_spans
+
+
+def sample_genes_to_fit(
+    padded_spans: list[tuple[float, float, int]],
+    gene_names: dict[int, str],
+    max_lanes: int,
+    lane_gap: float,
+) -> set[int]:
+    """Randomly choose genes whose labels fit in `max_lanes` rows.
+
+    Genes are considered in random order and kept whenever they still fit, so
+    genes are only dropped where labels are crowded. The order is seeded, and
+    independent of position, so that plots are reproducible and the graph and
+    cycles plots of an amplicon favor the same genes.
+    """
+    candidates = sorted(padded_spans, key=lambda span: gene_names[span[2]])
+    random.Random(GENE_SAMPLING_SEED).shuffle(candidates)
+    kept: list[tuple[float, float, int]] = []
+    for start, end, gene_id in candidates:
+        overlapping = [
+            span
+            for span in kept
+            if span[0] < end + lane_gap and start < span[1] + lane_gap
+        ]
+        # The rows needed equal the largest number of labels crossing a point,
+        # which is always reached where some label starts.
+        rows_needed = 1 + max(
+            (
+                sum(
+                    other[0] <= point < other[1] + lane_gap
+                    for other in overlapping
+                )
+                for point in [start, *(span[0] for span in overlapping)]
+                if start <= point < end + lane_gap
+            ),
+            default=0,
+        )
+        if rows_needed <= max_lanes:
+            kept.append((start, end, gene_id))
+    return {gene_id for _, _, gene_id in kept}
+
+
+def assign_gene_label_lanes(
+    gene_spans: list[tuple[int, str, float, float]],
+    gene_font_size: float,
+    plot_width: float,
+    displayed_axis_span: float,
+    axis_width_fraction: float = 0.75,
+    max_lanes: int | None = None,
+) -> dict[int, float]:
+    """Assign collision-free gene lanes using rendered italic-text widths.
+
+    With `max_lanes`, genes that do not fit are left out of the result.
+    """
+    if not gene_spans:
+        return {}
+    padded_spans = get_padded_gene_spans(
+        gene_spans,
+        gene_font_size,
+        plot_width,
+        displayed_axis_span,
+        axis_width_fraction,
+    )
+    lane_gap = displayed_axis_span * GENE_LABEL_LANE_GAP_FRACTION
+    if max_lanes is not None:
+        kept = sample_genes_to_fit(
+            padded_spans,
+            {gene_id: name for gene_id, name, _, _ in gene_spans},
+            max_lanes,
+            lane_gap,
+        )
+        padded_spans = [span for span in padded_spans if span[2] in kept]
 
     lane_assignments: dict[int, int] = {}
     lane_ends: list[float] = []
-    lane_gap = displayed_axis_span * GENE_LABEL_LANE_GAP_FRACTION
     for span_start, span_end, gene_id in sorted(padded_spans):
         available_lane: int | None = next(
             (
@@ -1331,6 +1406,7 @@ class Gene:
         self.gname = gdata[-4]
         self.strand = gdata[3]
         self.height = 0.5
+        self.is_displayed = True
         # self.highlight_name = highlight_name
         estarts = [int(x) for x in gdata[9].rsplit(",") if x]
         eends = [int(x) for x in gdata[10].rsplit(",") if x]
@@ -1366,6 +1442,8 @@ class GraphViz:
         default_factory=lambda: defaultdict(intervaltree.IntervalTree)
     )
     plot_bounds: tuple[str, int, int] | None = None
+    # Randomly sample genes where their labels would not be readable.
+    sample_crowded_genes: bool = False
 
     def open_bam(self, bam_fn: str) -> None:
         self.lr_bamfh = pysam.AlignmentFile(bam_fn, "rb")
@@ -1647,9 +1725,19 @@ class GraphViz:
             plot_width,
             displayed_axis_span,
             axis_width_fraction,
+            max_lanes=MAX_GENE_LANES if self.sample_crowded_genes else None,
         )
         for gene_id, (gene, _, _) in displayed_genes.items():
-            gene.height = assignments[gene_id]
+            gene.is_displayed = gene_id in assignments
+            if gene.is_displayed:
+                gene.height = assignments[gene_id]
+        if len(assignments) < len(displayed_genes):
+            print(
+                f"Gene labels are crowded: showing a random sample of "
+                f"{len(assignments)} of {len(displayed_genes)} genes. Use "
+                "--gene-subset-list, --gene-subset-file or --bushman-genes "
+                "to choose which genes to show."
+            )
         return len(set(assignments.values()))
 
     def plot_graph(
@@ -2089,6 +2177,7 @@ class GraphViz:
                         for x in self.genes[chrom][
                             graph_intv.start : graph_intv.end
                         ]
+                        if x.data.is_displayed
                     ]
                     for gene_obj in rel_genes:  # plot line for the gene
                         height = layout.get_gene_position(
@@ -3052,7 +3141,9 @@ class GraphViz:
                 ):
                     intv = self.cycle_amplified_intervals[chrom][int_idx]
                     rel_genes = [
-                        x.data for x in self.genes[chrom][intv.start : intv.end]
+                        x.data
+                        for x in self.genes[chrom][intv.start : intv.end]
+                        if x.data.is_displayed
                     ]
                     for gene_obj in rel_genes:  # plot gene lines
                         height = gene_obj.height
@@ -3256,6 +3347,10 @@ def plot_amplicon(
         set(merged_gene_subset),
         should_restrict_to_bushman_genes,
         refgene_file,
+    )
+    # A gene subset is the user's own choice, so always show all of it.
+    g.sample_crowded_genes = not (
+        merged_gene_subset or should_restrict_to_bushman_genes
     )
     if should_plot_graph:
         bp_graph = parse_breakpoint_graph(graph_file)  # type: ignore[arg-type]

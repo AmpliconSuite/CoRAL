@@ -314,6 +314,11 @@ coral plot --ref hg38 --graph results/GBM39_amplicon1_graph.txt --bam sample.bam
 
 Graph plots write a separate legend figure next to the requested output prefix. The legend documents coverage source, predicted segment CN, discordant-edge orientation colors, cycle/path colors, and that discordant-edge width scales with discordant read count.
 
+When gene labels would need more than five rows, CoRAL shows a random sample of
+the genes in the crowded regions and prints how many were left out. The sample is
+reproducible. To choose the genes yourself, use `--gene-subset-list`,
+`--gene-subset-file` or `--bushman-genes`; these are always shown in full.
+
 Gene subsets may be supplied directly or through a file:
 
 ```bash
