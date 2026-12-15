@@ -120,8 +120,8 @@ GRAPH_MAIN_AXIS_BOTTOM_WITH_GENES = 0.30 + (0.88 - 0.30) * (
 )
 GRAPH_MAIN_AXIS_BOTTOM_WITHOUT_GENES = 0.12
 GRAPH_BASELINE_LABEL_MASK_HEIGHT = 0.05
-# Beyond this many rows of labels, genes are randomly sampled (see
-# `sample_genes_to_fit`) unless the user chose which genes to show.
+# Beyond this many rows of labels, genes are randomly sampled, known cancer genes
+# first (see `sample_genes_to_fit`), unless the user chose which genes to show.
 MAX_GENE_LANES = 5
 GENE_SAMPLING_SEED = 0
 MIN_GENE_LANE_POSITION = 0.15
@@ -938,6 +938,31 @@ def get_padded_gene_spans(
     return padded_spans
 
 
+@functools.cache
+def get_cancer_genes() -> frozenset[str]:
+    """Load the Bushman cancer gene list, by current and RefSeq gene names."""
+    bushman_filepath = (
+        importlib.resources.files(supplemental_data)
+        / "Bushman_group_allOnco_May2018.tsv"
+    )
+    genes: set[str] = set()
+    with bushman_filepath.open("r") as infile:
+        _ = next(infile)
+        for line in infile:
+            # Rows are numbered, so the symbol is the second field.
+            fields = [x.strip('"') for x in line.rstrip("\n").split("\t")]
+            if len(fields) > 1:
+                genes.update((fields[1], fields[-1]))
+    return frozenset(genes - {"", "NA"})
+
+
+def is_cancer_gene(gene_name: str) -> bool:
+    """Check the cancer gene list, matching mouse names such as Myc."""
+    return gene_name in get_cancer_genes() or (
+        gene_name.upper() in get_cancer_genes()
+    )
+
+
 def sample_genes_to_fit(
     padded_spans: list[tuple[float, float, int]],
     gene_names: dict[int, str],
@@ -946,13 +971,15 @@ def sample_genes_to_fit(
 ) -> set[int]:
     """Randomly choose genes whose labels fit in `max_lanes` rows.
 
-    Genes are considered in random order and kept whenever they still fit, so
-    genes are only dropped where labels are crowded. The order is seeded, and
-    independent of position, so that plots are reproducible and the graph and
-    cycles plots of an amplicon favor the same genes.
+    Genes are considered in random order, known cancer genes first, and kept
+    whenever they still fit, so genes are only dropped where labels are
+    crowded. The order is seeded, and independent of position, so that plots
+    are reproducible and the graph and cycles plots of an amplicon favor the
+    same genes.
     """
     candidates = sorted(padded_spans, key=lambda span: gene_names[span[2]])
     random.Random(GENE_SAMPLING_SEED).shuffle(candidates)
+    candidates.sort(key=lambda span: not is_cancer_gene(gene_names[span[2]]))
     kept: list[tuple[float, float, int]] = []
     for start, end, gene_id in candidates:
         overlapping = [
@@ -1481,19 +1508,6 @@ class GraphViz:
             ref_gene_filepath = refgene_file
             use_custom = True
 
-        bushman_set = set()
-        if restrict_to_bushman:
-            bushman_filepath = (
-                importlib.resources.files(supplemental_data)
-                / "Bushman_group_allOnco_May2018.tsv"
-            )
-            with bushman_filepath.open("r") as infile:
-                _ = next(infile)
-                for line in infile:
-                    if not (bushman_fields := line.rstrip().rsplit()):
-                        continue
-                    bushman_set.add(bushman_fields[-1].strip('"'))
-
         seen_names = set()
         with open(ref_gene_filepath) as infile:
             for line in infile:
@@ -1515,7 +1529,7 @@ class GraphViz:
                 tend = int(fields[5])
                 gname = fields[-4]
                 is_other_feature = gname.startswith(("LOC", "LINC", "MIR"))
-                if (restrict_to_bushman and gname not in bushman_set) or (
+                if (restrict_to_bushman and not is_cancer_gene(gname)) or (
                     gene_subset_list and gname not in gene_subset_list
                 ):
                     continue
@@ -1732,11 +1746,18 @@ class GraphViz:
             if gene.is_displayed:
                 gene.height = assignments[gene_id]
         if len(assignments) < len(displayed_genes):
-            print(
-                f"Gene labels are crowded: showing a random sample of "
-                f"{len(assignments)} of {len(displayed_genes)} genes. Use "
-                "--gene-subset-list, --gene-subset-file or --bushman-genes "
-                "to choose which genes to show."
+            cancer_gene_ids = {
+                gene_id
+                for gene_id, (gene, _, _) in displayed_genes.items()
+                if is_cancer_gene(gene.gname)
+            }
+            typer.secho(
+                f"Warning: gene labels are crowded; showing {len(assignments)} "
+                f"of {len(displayed_genes)} genes, including "
+                f"{len(cancer_gene_ids & assignments.keys())} of "
+                f"{len(cancer_gene_ids)} known cancer genes.",
+                fg=typer.colors.YELLOW,
+                err=True,
             )
         return len(set(assignments.values()))
 

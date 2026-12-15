@@ -644,6 +644,72 @@ def test_crowded_genes_are_sampled_reproducibly_to_fit() -> None:
     assert len(assign(crowded[:5], 5)) == 5
 
 
+def test_cancer_genes_have_priority_when_labels_are_crowded() -> None:
+    names = [f"GENE{i}" for i in range(40)]
+    names[7:10] = ["MYC", "NSD3", "Fgfr2"]
+    shown = plot_amplicons.assign_gene_label_lanes(
+        [(i, name, 50.0, 50.1) for i, name in enumerate(names)],
+        gene_font_size=12.0,
+        plot_width=12.0,
+        displayed_axis_span=100.0,
+        max_lanes=5,
+    )
+    assert len(shown) == 5
+    assert {7, 8, 9} <= shown.keys()
+
+    only_cancer = plot_amplicons.assign_gene_label_lanes(
+        [
+            (i, name, 50.0, 50.1)
+            for i, name in enumerate(
+                ["MYC", "EGFR", "ERBB2", "CDK4", "MDM2", "MYCN", "CCND1"]
+            )
+        ],
+        gene_font_size=12.0,
+        plot_width=12.0,
+        displayed_axis_span=100.0,
+        max_lanes=5,
+    )
+    assert len(only_cancer) == 5
+
+
+def test_gene_sampling_warning_is_shown_once_without_a_gene_subset(
+    monkeypatch: object, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(
+        plot_amplicons, "plot_amplicon", lambda *_a, **_k: None
+    )
+    empty_subset = tmp_path / "empty.txt"
+    empty_subset.write_text("\n")
+    subset = tmp_path / "subset.txt"
+    subset.write_text("MYC\n")
+    for expected, extra in (
+        (1, []),
+        (1, ["--gene-subset-file", str(empty_subset)]),
+        (0, ["--gene-subset-file", str(subset)]),
+        (0, ["--gene-subset-list", "MYC"]),
+        (0, ["--bushman-genes"]),
+        (0, ["--hide-genes"]),
+    ):
+        for command in (
+            ["plot", "--graph", "tests/data/amplicon1_graph.txt"],
+            ["plot_all", "--graph-dir", "tests/data"],
+        ):
+            result = CliRunner().invoke(
+                coral_app,
+                [
+                    *command,
+                    "--ref",
+                    "hg38",
+                    "--output-prefix",
+                    str(tmp_path / "out" / "sample"),
+                    *extra,
+                ],
+            )
+            assert result.exit_code == 0, result.output
+            assert result.output.count("randomly sampled") == expected
+            assert result.output.count("known cancer genes") == expected
+
+
 def test_sv_arcs_are_drawn_in_front_of_cn_segments(
     monkeypatch: object, tmp_path: pathlib.Path
 ) -> None:
