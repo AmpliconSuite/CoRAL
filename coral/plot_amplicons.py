@@ -119,6 +119,12 @@ GRAPH_MAIN_AXIS_BOTTOM_WITH_GENES = 0.30 + (0.88 - 0.30) * (
 )
 GRAPH_MAIN_AXIS_BOTTOM_WITHOUT_GENES = 0.12
 GRAPH_BASELINE_LABEL_MASK_HEIGHT = 0.05
+MIN_GENE_LANE_POSITION = 0.15
+MAX_GENE_LANE_POSITION = 0.78
+GRAPH_GENE_LANE_PITCH_INCHES = 0.24  # at DEFAULT_GENE_FONT_SIZE
+GRAPH_GENE_TRACK_BOTTOM_PADDING_INCHES = 0.2
+GRAPH_GENE_TRACK_TOP_PADDING_INCHES = 0.35
+GRAPH_GENE_LABEL_OFFSET_INCHES = 0.05
 GENE_LABEL_HORIZONTAL_PADDING_POINTS = 6.0
 GENE_LABEL_LANE_GAP_FRACTION = 0.004
 GENOMIC_COORDINATE_FONT_SCALE = 0.68
@@ -301,6 +307,87 @@ def resolve_figure_size(
         else resolved_width * aspect_ratio
     )
     return resolved_width, resolved_height
+
+
+@dataclass(frozen=True)
+class GraphLayout:
+    """Vertical layout of a graph figure. Positions are figure fractions."""
+
+    height: float  # inches
+    bottom: float
+    top: float
+    gene_track_ratio: float  # relative to PLOT_DATA_HEIGHT_RATIO
+    # Inches between gene lanes; None keeps the preassigned lane positions.
+    lane_pitch: float | None = None
+
+    @property
+    def gene_track_height(self) -> float:
+        """Height of the gene track in inches."""
+        return (
+            self.height
+            * (self.top - self.bottom)
+            * self.gene_track_ratio
+            / (PLOT_DATA_HEIGHT_RATIO + self.gene_track_ratio)
+        )
+
+    @property
+    def main_axis_bottom(self) -> float:
+        return self.bottom + self.gene_track_height / self.height
+
+    def get_gene_position(self, lane_position: float, lane_count: int) -> float:
+        """Map an evenly spread lane position to this gene track."""
+        if self.lane_pitch is None:
+            return lane_position
+        lane_index = (
+            (lane_position - MIN_GENE_LANE_POSITION)
+            / (MAX_GENE_LANE_POSITION - MIN_GENE_LANE_POSITION)
+            * (lane_count - 1)
+        )
+        return (
+            GRAPH_GENE_TRACK_BOTTOM_PADDING_INCHES
+            + lane_index * self.lane_pitch
+        ) / self.gene_track_height
+
+
+def get_graph_layout(
+    height: float,
+    gene_lane_count: int,
+    gene_font_size: float,
+    *,
+    hide_genes: bool,
+    can_grow: bool,
+) -> GraphLayout:
+    """Grow the figure so that every gene lane stays legible.
+
+    The coverage panel and the margins keep their size in inches; only the
+    gene track gets taller. With an explicit aspect ratio (`can_grow=False`)
+    the height is fixed and the lanes share the default gene track.
+    """
+    if hide_genes:
+        return GraphLayout(
+            height, GRAPH_MAIN_AXIS_BOTTOM_WITHOUT_GENES, 0.88, 0.000001
+        )
+    base = GraphLayout(height, 0.30, 0.88, GENE_TRACK_HEIGHT_RATIO)
+    lane_pitch = GRAPH_GENE_LANE_PITCH_INCHES * max(
+        0.5, gene_font_size / DEFAULT_GENE_FONT_SIZE
+    )
+    track_height = (
+        GRAPH_GENE_TRACK_BOTTOM_PADDING_INCHES
+        + max(0, gene_lane_count - 1) * lane_pitch
+        + GRAPH_GENE_TRACK_TOP_PADDING_INCHES
+        * max(0.5, gene_font_size / DEFAULT_GENE_FONT_SIZE)
+    )
+    if not can_grow or track_height <= base.gene_track_height:
+        return base
+    grown_height = height + track_height - base.gene_track_height
+    data_height = height * (base.top - base.main_axis_bottom)
+    return GraphLayout(
+        height=grown_height,
+        bottom=base.bottom * height / grown_height,
+        top=1.0 - (1.0 - base.top) * height / grown_height,
+        gene_track_ratio=PLOT_DATA_HEIGHT_RATIO * track_height / data_height,
+        lane_pitch=lane_pitch,
+    )
 
 
 def get_cycle_x_padding(
@@ -655,6 +742,7 @@ def combine_graph_and_cycle_plots(
     axis_layout: GenomicAxisLayout | None = None,
     *,
     hide_genes: bool = False,
+    graph_axis_bottom: float | None = None,
 ) -> None:
     """Stack panels and optionally connect their shared genomic guides.
 
@@ -665,11 +753,12 @@ def combine_graph_and_cycle_plots(
     graph_image = read_png_as_uint8(output_prefix + "_graph.png")
     cycle_image = read_png_as_uint8(output_prefix + "_cycles.png")
     if axis_layout is not None:
-        graph_axis_bottom = (
-            GRAPH_MAIN_AXIS_BOTTOM_WITHOUT_GENES
-            if hide_genes
-            else GRAPH_MAIN_AXIS_BOTTOM_WITH_GENES
-        )
+        if graph_axis_bottom is None:
+            graph_axis_bottom = (
+                GRAPH_MAIN_AXIS_BOTTOM_WITHOUT_GENES
+                if hide_genes
+                else GRAPH_MAIN_AXIS_BOTTOM_WITH_GENES
+            )
         graph_crop_height = max(
             1,
             min(
@@ -862,7 +951,9 @@ def assign_gene_label_lanes(
         lane_assignments[gene_id] = available_lane
         lane_ends[available_lane] = span_end
 
-    lane_heights = np.linspace(0.15, 0.78, len(lane_ends))
+    lane_heights = np.linspace(
+        MIN_GENE_LANE_POSITION, MAX_GENE_LANE_POSITION, len(lane_ends)
+    )
     return {
         gene_id: float(lane_heights[lane_index])
         for gene_id, lane_index in lane_assignments.items()
@@ -1579,9 +1670,12 @@ class GraphViz:
         min_coord_width: float = DEFAULT_MIN_COORD_WIDTH,
         coverage_scale: Literal["robust", "full"] = "robust",
         align_to_combined: bool = False,
-    ) -> None:
+    ) -> float:
         """Plot discordant edges and coverage on sequence edges in breakpoint
-        graph."""
+        graph.
+
+        Returns the bottom of the coverage panel as a figure fraction.
+        """
         validate_plot_dimensions(
             plot_width,
             aspect_ratio,
@@ -1603,28 +1697,48 @@ class GraphViz:
             self.num_amplified_intervals,
             interval_offset,
         )
-        fig = plt.figure(figsize=(width, height))
+        gene_lane_count = 0
         if not hide_genes:
-            gs = gridspec.GridSpec(
-                2,
-                1,
-                height_ratios=[
-                    PLOT_DATA_HEIGHT_RATIO,
-                    GENE_TRACK_HEIGHT_RATIO,
-                ],
+            displayed_axis_span = (
+                (self.plot_bounds[2] - self.plot_bounds[1])
+                * 100.0
+                / axis_layout.total_genomic_length
+                if self.plot_bounds
+                else 100
+                + (self.num_amplified_intervals + 1) * margin_between_intervals
             )
-        else:
-            gs = gridspec.GridSpec(
-                2,
-                1,
-                height_ratios=[PLOT_DATA_HEIGHT_RATIO, 0.000001],
+            gene_lane_count = self.set_displayed_gene_heights(
+                self.graph_amplified_intervals,
+                axis_layout.interval_starts,
+                axis_layout.total_genomic_length,
+                width,
+                gene_font_size,
+                displayed_axis_span,
+                (
+                    COMBINED_AXIS_RIGHT - COMBINED_AXIS_LEFT
+                    if align_to_combined
+                    else 0.75
+                ),
             )
+        layout = get_graph_layout(
+            height,
+            gene_lane_count,
+            gene_font_size,
+            hide_genes=hide_genes,
+            can_grow=aspect_ratio is None,
+        )
+        fig = plt.figure(figsize=(width, layout.height))
+        gs = gridspec.GridSpec(
+            2,
+            1,
+            height_ratios=[PLOT_DATA_HEIGHT_RATIO, layout.gene_track_ratio],
+        )
         ax = fig.add_subplot(gs[0, 0])
         fig.subplots_adjust(
             left=COMBINED_AXIS_LEFT if align_to_combined else 0.13,
             right=COMBINED_AXIS_RIGHT if align_to_combined else 0.88,
-            bottom=0.30 if not hide_genes else 0.12,
-            top=0.88,
+            bottom=layout.bottom,
+            top=layout.top,
             hspace=0,
         )
         ax.set_title(title, fontsize=fontsize)
@@ -1954,26 +2068,8 @@ class GraphViz:
 
         # draw genes below plot
         if not hide_genes:
-            displayed_axis_span = (
-                (self.plot_bounds[2] - self.plot_bounds[1])
-                * 100.0
-                / total_len_amp
-                if self.plot_bounds
-                else 100
-                + (self.num_amplified_intervals + 1) * margin_between_intervals
-            )
-            self.set_displayed_gene_heights(
-                self.graph_amplified_intervals,
-                amplified_intervals_start,
-                total_len_amp,
-                width,
-                gene_font_size,
-                displayed_axis_span,
-                (
-                    COMBINED_AXIS_RIGHT - COMBINED_AXIS_LEFT
-                    if align_to_combined
-                    else 0.75
-                ),
+            gene_label_offset = (
+                GRAPH_GENE_LABEL_OFFSET_INCHES / layout.gene_track_height
             )
             for chrom in sorted_chrs:
                 for inti in range(len(self.graph_amplified_intervals[chrom])):
@@ -1995,7 +2091,9 @@ class GraphViz:
                         ]
                     ]
                     for gene_obj in rel_genes:  # plot line for the gene
-                        height = gene_obj.height
+                        height = layout.get_gene_position(
+                            gene_obj.height, gene_lane_count
+                        )
                         cut_gs = max(graph_intv.start, gene_obj.gstart)
                         cut_ge = min(graph_intv.end, gene_obj.gend)
                         # if self.plot_bounds:
@@ -2046,7 +2144,7 @@ class GraphViz:
                         if gene_font_size > 0:
                             ax3.text(
                                 (gene_start + gene_end) / 2,
-                                height + 0.05,
+                                height + gene_label_offset,
                                 gene_obj.gname,
                                 ha="center",
                                 va="bottom",
@@ -2185,6 +2283,7 @@ class GraphViz:
         fig.subplots_adjust(hspace=0)
         hide_figure_text_if_zero(fig, font_size_multiplier)
         save_plot_figure(fig, output_fn, dpi)
+        return layout.main_axis_bottom
 
     def close_bam(self):
         try:
@@ -3174,7 +3273,7 @@ def plot_amplicon(
         graph_title = (
             f"{gtitle}-Amplicon Graph" if combine_graph_cycles else gtitle
         )
-        g.plot_graph(
+        graph_axis_bottom = g.plot_graph(
             graph_title,
             output_prefix + "_graph",
             max_cov_cutoff=max_coverage,
@@ -3264,6 +3363,7 @@ def plot_amplicon(
                 interval_offset,
             ),
             hide_genes=should_hide_genes,
+            graph_axis_bottom=graph_axis_bottom,
         )
     g.close_bam()
     if graph_file:

@@ -4,6 +4,7 @@ import math
 import pathlib
 from types import SimpleNamespace
 
+import numpy as np
 from matplotlib import pyplot as plt
 from typer.testing import CliRunner
 
@@ -603,6 +604,58 @@ def test_combined_cycle_axis_keeps_all_graph_intervals() -> None:
         graph_viz.graph_amplified_intervals
     )
     assert graph_viz.num_amplified_intervals == 2
+
+
+def _graph_layout(
+    lanes: int, *, can_grow: bool = True, hide_genes: bool = False
+) -> plot_amplicons.GraphLayout:
+    return plot_amplicons.get_graph_layout(
+        plot_amplicons.DEFAULT_GRAPH_HEIGHT,
+        lanes,
+        plot_amplicons.DEFAULT_GENE_FONT_SIZE,
+        hide_genes=hide_genes,
+        can_grow=can_grow,
+    )
+
+
+def test_graph_gene_track_grows_with_lanes_not_the_coverage_panel() -> None:
+    def inches(layout: plot_amplicons.GraphLayout) -> tuple[float, ...]:
+        return (
+            layout.height * layout.bottom,
+            layout.height * (layout.top - layout.main_axis_bottom),
+            layout.height * (1.0 - layout.top),
+        )
+
+    single, dense = _graph_layout(1), _graph_layout(15)
+    assert single.height == plot_amplicons.DEFAULT_GRAPH_HEIGHT
+    assert dense.height > single.height
+    for before, after in zip(inches(single), inches(dense), strict=True):
+        assert math.isclose(before, after)
+
+    # Adjacent lanes are a full text line apart, and all stay in the track.
+    lanes = np.linspace(
+        plot_amplicons.MIN_GENE_LANE_POSITION,
+        plot_amplicons.MAX_GENE_LANE_POSITION,
+        15,
+    )
+    positions = [
+        dense.get_gene_position(lane, 15) * dense.gene_track_height
+        for lane in lanes
+    ]
+    assert np.allclose(
+        np.diff(positions), plot_amplicons.GRAPH_GENE_LANE_PITCH_INCHES
+    )
+    assert positions[0] > 0
+    assert positions[-1] < dense.gene_track_height
+
+
+def test_graph_height_is_fixed_by_aspect_ratio_or_hidden_genes() -> None:
+    for layout in (
+        _graph_layout(15, can_grow=False),
+        _graph_layout(15, hide_genes=True),
+    ):
+        assert layout.height == plot_amplicons.DEFAULT_GRAPH_HEIGHT
+        assert layout.get_gene_position(0.4, 15) == 0.4
 
 
 def test_combined_tall_cycle_figure_does_not_gain_whitespace(
