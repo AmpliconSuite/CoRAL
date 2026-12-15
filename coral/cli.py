@@ -110,39 +110,6 @@ def run_plot_amplicon(*args: Any, **kwargs: Any) -> None:
         raise typer.BadParameter(str(exc)) from exc
 
 
-def warn_if_genes_may_be_sampled(
-    ref: core_types.ReferenceGenome,
-    refgene_file: pathlib.Path | None,
-    gene_subset_list: list[str],
-    gene_subset_file: pathlib.Path | None,
-    *,
-    hide_genes: bool,
-    bushman_genes: bool,
-) -> None:
-    """Explain gene sampling once per command, unless the user chose genes."""
-    has_genes = not hide_genes and (
-        refgene_file is not None or ref != core_types.ReferenceGenome.other
-    )
-    has_gene_subset = bool(
-        bushman_genes
-        or gene_subset_list
-        or (
-            gene_subset_file is not None
-            and plot_amplicons.parse_gene_subset_file(gene_subset_file)
-        )
-    )
-    if not has_genes or has_gene_subset:
-        return
-    typer.secho(
-        "Warning: no gene subset was given, so genes will be randomly sampled "
-        "where their labels are too crowded to read, with priority given to "
-        "known cancer genes (Bushman list). To choose the genes shown, use "
-        "--gene-subset-list, --gene-subset-file or --bushman-genes.",
-        fg=typer.colors.YELLOW,
-        err=True,
-    )
-
-
 def warn_if_not_using_gurobi(solver: Solver) -> None:
     """Report a non-Gurobi solver once at command startup."""
     if solver == Solver.GUROBI:
@@ -839,14 +806,6 @@ def plot_mode(
             "--combined requires both --graph and --cycles."
         )
     effective_gene_fontsize = resolve_gene_fontsize(ctx, gene_fontsize)
-    warn_if_genes_may_be_sampled(
-        ref,
-        refgene_file,
-        gene_subset_list,
-        gene_subset_file,
-        hide_genes=hide_genes,
-        bushman_genes=bushman_genes,
-    )
     run_plot_amplicon(
         ref,
         bam,
@@ -1057,15 +1016,6 @@ def plot_all_mode(
             "--combined requires --reconstruction-dir so graph and cycle "
             "files can be paired."
         )
-
-    warn_if_genes_may_be_sampled(
-        ref,
-        refgene_file,
-        gene_subset_list,
-        gene_subset_file,
-        hide_genes=hide_genes,
-        bushman_genes=bushman_genes,
-    )
 
     if shared_dir_set:
         reconstruction_paths = get_reconstruction_paths_from_shared_dir(

@@ -1471,6 +1471,7 @@ class GraphViz:
     plot_bounds: tuple[str, int, int] | None = None
     # Randomly sample genes where their labels would not be readable.
     sample_crowded_genes: bool = False
+    last_sampling_warning: str | None = None
 
     def open_bam(self, bam_fn: str) -> None:
         self.lr_bamfh = pysam.AlignmentFile(bam_fn, "rb")
@@ -1751,14 +1752,21 @@ class GraphViz:
                 for gene_id, (gene, _, _) in displayed_genes.items()
                 if is_cancer_gene(gene.gname)
             }
-            typer.secho(
-                f"Warning: gene labels are crowded; showing {len(assignments)} "
-                f"of {len(displayed_genes)} genes, including "
-                f"{len(cancer_gene_ids & assignments.keys())} of "
-                f"{len(cancer_gene_ids)} known cancer genes.",
-                fg=typer.colors.YELLOW,
-                err=True,
+            message = (
+                "Warning: the amplicon's gene labels need more than "
+                f"{MAX_GENE_LANES} rows and no gene subset was given, so genes "
+                "were randomly sampled to improve readability, with priority "
+                "given to known cancer genes (Bushman list). Showing "
+                f"{len(assignments)} of {len(displayed_genes)} genes, "
+                f"including {len(cancer_gene_ids & assignments.keys())} of "
+                f"{len(cancer_gene_ids)} known cancer genes. To choose the "
+                "genes shown, use --gene-subset-list, --gene-subset-file or "
+                "--bushman-genes."
             )
+            # The graph and cycles plots usually show the same sample.
+            if message != self.last_sampling_warning:
+                typer.secho(message, fg=typer.colors.YELLOW, err=True)
+            self.last_sampling_warning = message
         return len(set(assignments.values()))
 
     def plot_graph(

@@ -672,42 +672,34 @@ def test_cancer_genes_have_priority_when_labels_are_crowded() -> None:
     assert len(only_cancer) == 5
 
 
-def test_gene_sampling_warning_is_shown_once_without_a_gene_subset(
+def test_gene_sampling_warning_is_shown_only_when_genes_are_sampled(
     monkeypatch: object, tmp_path: pathlib.Path
 ) -> None:
-    monkeypatch.setattr(
-        plot_amplicons, "plot_amplicon", lambda *_a, **_k: None
-    )
-    empty_subset = tmp_path / "empty.txt"
-    empty_subset.write_text("\n")
-    subset = tmp_path / "subset.txt"
-    subset.write_text("MYC\n")
-    for expected, extra in (
-        (1, []),
-        (1, ["--gene-subset-file", str(empty_subset)]),
-        (0, ["--gene-subset-file", str(subset)]),
-        (0, ["--gene-subset-list", "MYC"]),
-        (0, ["--bushman-genes"]),
-        (0, ["--hide-genes"]),
-    ):
-        for command in (
-            ["plot", "--graph", "tests/data/amplicon1_graph.txt"],
-            ["plot_all", "--graph-dir", "tests/data"],
-        ):
-            result = CliRunner().invoke(
-                coral_app,
-                [
-                    *command,
-                    "--ref",
-                    "hg38",
-                    "--output-prefix",
-                    str(tmp_path / "out" / "sample"),
-                    *extra,
-                ],
-            )
-            assert result.exit_code == 0, result.output
-            assert result.output.count("randomly sampled") == expected
-            assert result.output.count("known cancer genes") == expected
+    def warnings(*extra: str) -> int:
+        result = CliRunner().invoke(
+            coral_app,
+            [
+                "plot",
+                "--ref",
+                "hg38",
+                "--graph",
+                "tests/data/amplicon1_graph.txt",
+                "--cycles",
+                "tests/data/amplicon1_cycles.txt",
+                "--output-prefix",
+                str(tmp_path / "sample"),
+                *extra,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        return result.output.count("genes were randomly sampled")
+
+    monkeypatch.setattr(plot_amplicons, "MAX_GENE_LANES", 1000)
+    assert warnings() == 0
+    monkeypatch.setattr(plot_amplicons, "MAX_GENE_LANES", 1)
+    assert warnings() >= 1
+    assert warnings("--bushman-genes") == 0
+    assert warnings("--hide-genes") == 0
 
 
 def test_sv_arcs_are_drawn_in_front_of_cn_segments(
