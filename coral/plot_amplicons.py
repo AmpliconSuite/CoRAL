@@ -640,6 +640,15 @@ def save_plot_figure(fig: Figure, output_fn: str, dpi: int) -> None:
         plt.close(fig)
 
 
+def read_png_as_uint8(png_path: str) -> np.ndarray:
+    """Load a PNG as 8-bit pixels.
+
+    `plt.imread` returns float32, which quadruples the memory needed to
+    re-render tall cycle plots in the combined figure.
+    """
+    return np.round(plt.imread(png_path) * 255).astype(np.uint8)
+
+
 def combine_graph_and_cycle_plots(
     output_prefix: str,
     dpi: int,
@@ -653,8 +662,8 @@ def combine_graph_and_cycle_plots(
     figure, that lower annotation band is cropped so the shared annotations are
     shown only beneath the cycles panel and the two panels sit close together.
     """
-    graph_image = plt.imread(output_prefix + "_graph.png")
-    cycle_image = plt.imread(output_prefix + "_cycles.png")
+    graph_image = read_png_as_uint8(output_prefix + "_graph.png")
+    cycle_image = read_png_as_uint8(output_prefix + "_cycles.png")
     if axis_layout is not None:
         graph_axis_bottom = (
             GRAPH_MAIN_AXIS_BOTTOM_WITHOUT_GENES
