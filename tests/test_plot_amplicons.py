@@ -5,6 +5,7 @@ import pathlib
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from matplotlib import pyplot as plt
 from matplotlib.patches import Arc
 from typer.testing import CliRunner
@@ -288,6 +289,96 @@ def test_cycle_axis_labels_use_regular_heading_and_larger_cn() -> None:
         assert heading.get_fontsize() > cn_label.get_fontsize()
     finally:
         plot_amplicons.plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("length_bp", "expected"),
+    [
+        (886, "0.886 kbp"),
+        (52_341, "52.3 kbp"),
+        (296_980, "297 kbp"),
+        (999_499, "999 kbp"),
+        (999_500, "1.00 Mbp"),
+        (1_197_648, "1.20 Mbp"),
+        (12_345_678, "12.35 Mbp"),
+    ],
+)
+def test_format_genomic_size_picks_kbp_or_mbp(
+    length_bp: int, expected: str
+) -> None:
+    assert plot_amplicons.format_genomic_size(length_bp) == expected
+
+
+CYCLES_WITH_REPEAT = (
+    "Interval\t1\tchr7\t54000001\t56000000\n"
+    "List of cycle segments\n"
+    "Segment\t1\tchr7\t54000001\t55000000\n"
+    "Segment\t2\tchr7\t55000001\t55250000\n"
+    "Segment\t3\tchr7\t55250001\t56000000\n"
+    "List of extracted cycles/paths\n"
+    "Cycle=1;Copy_count=20.0;Segments=1+,2+,2-\n"
+    "Path=2;Copy_count=3.0;Segments=0+,2+,0-\n"
+    "Path=3;Copy_count=2.0;Segments=0+,3+,0-\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("layout", "shrinks"),
+    [([], False), (["--width", "7.2", "--aspect-ratio", "0.45"], True)],
+)
+def test_cycle_labels_show_size_without_overlapping(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layout: list[str],
+    shrinks: bool,
+) -> None:
+    """Size sums the traversed segments; tight layouts shrink the labels."""
+    cycles = tmp_path / "amplicon1_cycles.txt"
+    cycles.write_text(CYCLES_WITH_REPEAT)
+    texts: list[str] = []
+    sizes: list[float] = []
+    overlaps: list[bool] = []
+
+    def inspect(fig: plt.Figure, _output_fn: str, _dpi: int) -> None:
+        fig.canvas.draw()
+        labels = [
+            text for text in fig.axes[0].texts if text.get_position()[0] < 0
+        ]
+        texts.extend(text.get_text() for text in labels)
+        sizes.extend(text.get_fontsize() for text in labels[1::2])
+        boxes = [text.get_window_extent() for text in labels]
+        # Boxes run top to bottom: heading, details, heading, details...
+        overlaps.extend(
+            details.y0 < heading.y1
+            for details, heading in zip(boxes[1::2], boxes[2::2], strict=False)
+        )
+
+    monkeypatch.setattr(plot_amplicons, "save_plot_figure", inspect)
+    result = CliRunner().invoke(
+        coral_app,
+        [
+            "plot",
+            "--ref",
+            "hg38",
+            "--cycles",
+            str(cycles),
+            "--bushman-genes",
+            "--output-prefix",
+            str(tmp_path / "sizes"),
+            *layout,
+        ],
+    )
+    assert result.exit_code == 0, result.exception
+    assert texts == [
+        "Cycle 1",
+        "CN = 20.00\n1.50 Mbp",
+        "Path 2",
+        "CN = 3.00\n250 kbp",
+        "Path 3",
+        "CN = 2.00\n750 kbp",
+    ]
+    assert (sizes[0] < plot_amplicons.DEFAULT_PLOT_FONT_SIZE) is shrinks
+    assert overlaps == [False, False]
 
 
 def test_genomic_axis_layout_uses_one_coordinate_transform() -> None:
