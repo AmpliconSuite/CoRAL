@@ -6,19 +6,19 @@ CoRAL is a tool which utilizes aligned, single-molecule long-read data (.bam) as
 
 We generally recommend sequencing coverage of 10x or higher.
 
-## Trying the pre-release (v3.2.0rc1)
-[CoRAL v3.2.0rc1](https://github.com/AmpliconSuite/CoRAL/releases/tag/v3.2.0rc1) is available for early testing. It has redesigned graph and cycle plots, and fixes for `hsr` mode and for cycle decomposition. The [release notes](https://github.com/AmpliconSuite/CoRAL/releases/tag/v3.2.0rc1) list the new features and bug fixes.
+## Trying the pre-release (v3.2.0rc2)
+[CoRAL v3.2.0rc2](https://github.com/AmpliconSuite/CoRAL/releases/tag/v3.2.0rc2) is available for early testing. It has redesigned graph and cycle plots, and fixes for `hsr` mode and for cycle decomposition. The [release notes](https://github.com/AmpliconSuite/CoRAL/releases/tag/v3.2.0rc2) list the new features and bug fixes.
 
 > **Pre-releases may not be fully tested, and their options and outputs may change before the final release.** For published or production analyses, use the [latest stable release](https://github.com/AmpliconSuite/CoRAL/releases/latest).
 
 To try it, install it in its own folder, next to your existing CoRAL installation. If a CoRAL environment is active, run `deactivate` first so that it isn't overwritten.
 
 ```bash
-git clone --branch v3.2.0rc1 https://github.com/AmpliconSuite/CoRAL CoRAL-3.2.0rc1
-cd CoRAL-3.2.0rc1
+git clone --branch v3.2.0rc2 https://github.com/AmpliconSuite/CoRAL CoRAL-3.2.0rc2
+cd CoRAL-3.2.0rc2
 poetry install
 source $(poetry env info --path)/bin/activate
-coral --version   # CoRAL 3.2.0rc1
+coral --version   # CoRAL 3.2.0rc2
 ```
 
 Poetry, Gurobi and CNVkit are set up as described under [Installation](#installation) steps 2 and 3. To return to the stable version, run `deactivate` and activate your original environment.
