@@ -70,12 +70,14 @@ class CyclePlotStyle:
     segment_edge_color: str
 
 
+# AmpliconArchitect's colors, keyed by the strands at the lower and then the
+# higher coordinate. Like AA, interchromosomal edges use the same colors, with
+# the earlier chromosome first.
 DISCORDANT_EDGE_COLORS = {
     "+-": "red",
     "++": "magenta",
     "-+": (139 / 256.0, 69 / 256.0, 19 / 256.0),
-    "--": "teal",
-    "interchromosomal": "blue",
+    "--": (0.0, 139 / 256.0, 139 / 256.0),
 }
 AA_DISCORDANT_EDGE_MIN_MAX_READ_COUNT = 4.0
 DISCORDANT_EDGE_MIN_LINE_WIDTH = 0.30
@@ -1124,6 +1126,16 @@ def merge_gene_subsets(
     return deduped_genes
 
 
+def get_discordant_edge_orientation(bp: datatypes.BreakpointEdge) -> str:
+    """Strands of an edge, lower coordinate first.
+
+    Graph files from before CoRAL v3.0.2 list the higher coordinate first, so the
+    order in the file cannot be relied on.
+    """
+    lower, higher = bp.ordered_nodes
+    return f"{lower.strand}{higher.strand}"
+
+
 def get_discordant_edge_linewidth(
     edge_read_count: float,
     max_read_count: float,
@@ -1979,7 +1991,7 @@ class GraphViz:
             pos1 = bp.node1.pos
             chr2 = bp.node2.chr
             pos2 = bp.node2.pos
-            ort = f"{bp.node1.strand}{bp.node2.strand}"
+            ort = get_discordant_edge_orientation(bp)
             if (
                 chr1 in self.graph_amplified_intervals
                 and chr2 in self.graph_amplified_intervals
