@@ -128,8 +128,7 @@ enable_error_code = "possibly-undefined"
 disable_error_code = "import-untyped"
 exclude = [
   "hsr.py", 
-  "scripts/report_nanopore_qc.py",
-  "plot_cn.py"
+  "scripts/report_nanopore_qc.py"
 ]
 # plugins = "numpy.typing.mypy_plugin"
 strict = false
