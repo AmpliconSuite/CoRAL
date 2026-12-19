@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import importlib.resources
 import io
+import itertools
 import logging
 import math
 import os
@@ -69,12 +70,14 @@ class CyclePlotStyle:
     segment_edge_color: str
 
 
+# AmpliconArchitect's colors, keyed by the strands at the lower and then the
+# higher coordinate. Like AA, interchromosomal edges use the same colors, with
+# the earlier chromosome first.
 DISCORDANT_EDGE_COLORS = {
     "+-": "red",
     "++": "magenta",
     "-+": (139 / 256.0, 69 / 256.0, 19 / 256.0),
-    "--": "teal",
-    "interchromosomal": "blue",
+    "--": (0.0, 139 / 256.0, 139 / 256.0),
 }
 AA_DISCORDANT_EDGE_MIN_MAX_READ_COUNT = 4.0
 DISCORDANT_EDGE_MIN_LINE_WIDTH = 0.30
@@ -574,13 +577,36 @@ def assign_cycle_colors(
     }
 
 
+def format_genomic_size(length_bp: int) -> str:
+    """Format a length in kbp, or in Mbp from 1 Mbp upwards."""
+    if length_bp >= 999_500:  # rounds to 1000 kbp
+        return f"{length_bp / 1e6:.2f} Mbp"
+    return f"{length_bp / 1e3:.3g} kbp"
+
+
+def fit_cycle_label_fontsize(
+    ax: Axes, tick_positions: list[float], fontsize: float
+) -> float:
+    """Shrink cycle labels only if neighboring ones would overlap."""
+    if len(tick_positions) < 2:
+        return fontsize
+    bottom, top = ax.get_ylim()
+    axis_height = ax.get_position().height * ax.figure.get_figheight() * 72
+    row_pitch = min(
+        abs(b - a) for a, b in itertools.pairwise(tick_positions)
+    ) / abs(top - bottom)
+    # A heading at 1.1x the font size plus two detail lines is up to 3.4 font
+    # sizes tall; 3.6 leaves a gap between neighbors.
+    return min(fontsize, row_pitch * axis_height / 3.6)
+
+
 def add_cycle_axis_labels(
     ax: Axes,
     tick_positions: list[float],
     labels: list[tuple[str, str]],
     fontsize: float,
 ) -> list[Text]:
-    """Draw a regular cycle/path heading above an enlarged CN annotation."""
+    """Draw a cycle/path heading above its details (CN and size)."""
     if len(tick_positions) != len(labels):
         raise ValueError(
             "cycle tick positions and labels must have equal length"
@@ -588,7 +614,7 @@ def add_cycle_axis_labels(
     ax.set_yticks(tick_positions)
     ax.set_yticklabels([""] * len(tick_positions))
     label_artists: list[Text] = []
-    for tick_position, (heading, cn_label) in zip(
+    for tick_position, (heading, details) in zip(
         tick_positions,
         labels,
         strict=True,
@@ -610,7 +636,7 @@ def add_cycle_axis_labels(
             ax.text(
                 -0.015,
                 tick_position,
-                cn_label,
+                details,
                 transform=ax.get_yaxis_transform(),
                 ha="right",
                 va="top",
@@ -1098,6 +1124,16 @@ def merge_gene_subsets(
         seen_genes.add(gene_name)
         deduped_genes.append(gene_name)
     return deduped_genes
+
+
+def get_discordant_edge_orientation(bp: datatypes.BreakpointEdge) -> str:
+    """Strands of an edge, lower coordinate first.
+
+    Graph files from before CoRAL v3.0.2 list the higher coordinate first, so the
+    order in the file cannot be relied on.
+    """
+    lower, higher = bp.ordered_nodes
+    return f"{lower.strand}{higher.strand}"
 
 
 def get_discordant_edge_linewidth(
@@ -1955,7 +1991,7 @@ class GraphViz:
             pos1 = bp.node1.pos
             chr2 = bp.node2.chr
             pos2 = bp.node2.pos
-            ort = f"{bp.node1.strand}{bp.node2.strand}"
+            ort = get_discordant_edge_orientation(bp)
             if (
                 chr1 in self.graph_amplified_intervals
                 and chr2 in self.graph_amplified_intervals
@@ -3149,20 +3185,14 @@ class GraphViz:
                 linewidth=0.8,
             )
             cycleticks.append((y_cur + ystart_cycle_id) * 0.5)
-            if self.cycles[cycle_id].is_cyclic:
-                cycleticklabels.append(
-                    (
-                        f"Cycle {cycle_id}",
-                        f"CN = {self.cycles[cycle_id].overall_cn:.2f}",
-                    )
+            cycle = self.cycles[cycle_id]
+            size = sum(len(segment) for segment in cycle.segments)
+            cycleticklabels.append(
+                (
+                    f"{'Cycle' if cycle.is_cyclic else 'Path'} {cycle_id}",
+                    f"CN = {cycle.overall_cn:.2f}\n{format_genomic_size(size)}",
                 )
-            else:
-                cycleticklabels.append(
-                    (
-                        f"Path {cycle_id}",
-                        f"CN = {self.cycles[cycle_id].overall_cn:.2f}",
-                    )
-                )
+            )
             y_cur -= 4
 
         if not hide_genes:
@@ -3278,7 +3308,6 @@ class GraphViz:
             min_coord_width,
         )
 
-        add_cycle_axis_labels(ax, cycleticks, cycleticklabels, fontsize)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         ax.spines["left"].set_visible(False)
@@ -3296,6 +3325,12 @@ class GraphViz:
             bottom=bottom_margin,
             top=top_margin,
             hspace=0,
+        )
+        add_cycle_axis_labels(
+            ax,
+            cycleticks,
+            cycleticklabels,
+            fit_cycle_label_fontsize(ax, cycleticks, fontsize),
         )
         hide_figure_text_if_zero(fig, font_size_multiplier)
         save_plot_figure(fig, output_fn, dpi)

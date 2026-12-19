@@ -406,6 +406,10 @@ coral plot --ref hg38 \
 All cycles share the cycle color and all paths share the path color shown in
 the generated legend.
 
+Each cycle and path is labeled with its copy number and its size in kbp or Mbp.
+The size is the total length of its segments, counting repeated segments each
+time they occur.
+
 The default cycle style uses thin muted-blue SV edges for cycles, orange SV
 edges for paths, and higher-contrast amber genomic segments with dark outlines.
 The gene-annotation section grows with the number of occupied label lanes and
